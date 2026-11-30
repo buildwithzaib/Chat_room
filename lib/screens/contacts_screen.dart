@@ -17,6 +17,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   final TextEditingController searchController = TextEditingController();
 
   List<Contact> filteredContacts = [];
+  Map<String, String> registeredUserImages = {};
 
   @override
   void initState() {
@@ -103,32 +104,22 @@ class _ContactsScreenState extends State<ContactsScreen> {
       print("Total Registered Users: ${usersSnapshot.docs.length}");
 
       // Store registered phone numbers
-      Set<String> registeredNumbers = {};
+      Map<String, String> userImages = {};
 
       for (var user in usersSnapshot.docs) {
         final userData = user.data();
 
         final phone = userData['phoneNumber'];
+        final imageUrl = userData['profileImage'];
 
         if (phone != null && phone.toString().isNotEmpty) {
           final normalizedNumber = normalizePhone(phone.toString());
 
-          registeredNumbers.add(normalizedNumber);
+          if (imageUrl != null && imageUrl.toString().isNotEmpty) {
+            userImages[normalizedNumber] = imageUrl.toString();
+          }
         }
       }
-
-      print("Registered Phone Numbers: ${registeredNumbers.length}");
-
-      // Match phone contacts with registered users
-      final matchedContacts = filteredContacts.where((contact) {
-        return contact.phones.any((phone) {
-          final normalizedNumber = normalizePhone(phone.number);
-
-          return registeredNumbers.contains(normalizedNumber);
-        });
-      }).toList();
-
-      print("Matched Contacts: ${matchedContacts.length}");
 
       // Step 4: Normalize phone numbers and print
       print("Total Contacts: ${filteredContacts.length}");
@@ -151,6 +142,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
       setState(() {
         contacts = filteredContacts;
         this.filteredContacts = filteredContacts;
+        registeredUserImages = userImages;
         isLoading = false;
       });
     } catch (e) {
@@ -230,6 +222,21 @@ class _ContactsScreenState extends State<ContactsScreen> {
                             final phone = contact.phones
                                 .map((p) => p.number)
                                 .join(', ');
+                            String? imageUrl;
+
+                            for (final contactPhone in contact.phones) {
+                              final normalizedNumber = normalizePhone(
+                                contactPhone.number,
+                              );
+
+                              final foundImage =
+                                  registeredUserImages[normalizedNumber];
+
+                              if (foundImage != null && foundImage.isNotEmpty) {
+                                imageUrl = foundImage;
+                                break;
+                              }
+                            }
 
                             return ListTile(
                               onTap: () {
@@ -243,10 +250,19 @@ class _ContactsScreenState extends State<ContactsScreen> {
                               },
                               leading: CircleAvatar(
                                 backgroundColor: Colors.blue,
-                                child: Text(
-                                  name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                  style: const TextStyle(color: Colors.white),
-                                ),
+                                backgroundImage: imageUrl != null
+                                    ? NetworkImage(imageUrl)
+                                    : null,
+                                child: imageUrl == null
+                                    ? Text(
+                                        name.isNotEmpty
+                                            ? name[0].toUpperCase()
+                                            : '?',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : null,
                               ),
                               title: Text(
                                 name,

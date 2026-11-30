@@ -16,6 +16,58 @@ class ContactDetailsScreen extends StatefulWidget {
 
 class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
   bool isChecking = false;
+  bool isLoadingProfile = true;
+  String? profileImageUrl;
+  String? registeredUserName;
+
+  @override
+  void initState() {
+    super.initState();
+    loadContactProfile();
+  }
+
+  Future<void> loadContactProfile() async {
+    try {
+      final contactNumbers = widget.contact.phones
+          .map((phone) => normalizePhone(phone.number))
+          .where((number) => number.isNotEmpty)
+          .toSet();
+
+      final usersSnapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .get();
+
+      for (final user in usersSnapshot.docs) {
+        final data = user.data();
+        final phone = data['phoneNumber'];
+
+        if (phone == null) continue;
+
+        final normalizedPhone = normalizePhone(phone.toString());
+
+        if (contactNumbers.contains(normalizedPhone)) {
+          if (!mounted) return;
+
+          setState(() {
+            registeredUserName = (data['name'] ?? 'Unknown User').toString();
+            profileImageUrl = data['profileImage']?.toString();
+            isLoadingProfile = false;
+          });
+
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Profile loading error: $e');
+    }
+
+    if (mounted) {
+      setState(() {
+        isLoadingProfile = false;
+      });
+    }
+  }
+
   String normalizePhone(String phone) {
     String digits = phone.replaceAll(RegExp(r'\D'), '');
 
@@ -135,20 +187,30 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
             const SizedBox(height: 30),
 
             // Contact Avatar
+            // Contact Avatar
             CircleAvatar(
               radius: 55,
               backgroundColor: Colors.blue,
-              child: Text(
-                name[0].toUpperCase(),
-                style: const TextStyle(color: Colors.white, fontSize: 40),
-              ),
+              backgroundImage:
+                  profileImageUrl != null && profileImageUrl!.isNotEmpty
+                  ? NetworkImage(profileImageUrl!)
+                  : null,
+              child: isLoadingProfile
+                  ? const CircularProgressIndicator(color: Colors.white)
+                  : (profileImageUrl == null || profileImageUrl!.isEmpty)
+                  ? Text(
+                      name[0].toUpperCase(),
+                      style: const TextStyle(color: Colors.white, fontSize: 40),
+                    )
+                  : null,
             ),
 
             const SizedBox(height: 15),
 
             // Contact Name
+            // Contact Name
             Text(
-              name,
+              registeredUserName ?? name,
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
 

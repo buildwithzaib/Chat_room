@@ -2,6 +2,7 @@
 import 'screens/chat_screen.dart';
 import 'services/presence_service.dart';
 import 'screens/contacts_screen.dart';
+import 'screens/profile_screen.dart';
 
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -447,7 +448,6 @@ class _SignupScreenState extends State<SignupScreen> {
 }
 
 //Home screen
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -512,6 +512,15 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.contacts),
           ),
           IconButton(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const ProfileScreen()),
+              );
+            },
+            icon: const Icon(Icons.person),
+          ),
+          IconButton(
             onPressed: () async {
               // User ko offline karo
               await PresenceService.instance.stopPresence();
@@ -560,6 +569,7 @@ class _HomeScreenState extends State<HomeScreen> {
               final name = user['name'] ?? 'Unknown User';
               final email = user['email'] ?? '';
               final otherUserId = users[index].id;
+              final profileImage = user['profileImage']?.toString();
               final ids = [currentUser!.uid, otherUserId]..sort();
               final chatId = ids.join('_');
 
@@ -595,10 +605,22 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             CircleAvatar(
                               backgroundColor: Colors.blue,
-                              child: Text(
-                                name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                style: const TextStyle(color: Colors.white),
-                              ),
+                              backgroundImage:
+                                  profileImage != null &&
+                                      profileImage.isNotEmpty
+                                  ? NetworkImage(profileImage)
+                                  : null,
+                              child:
+                                  profileImage == null || profileImage.isEmpty
+                                  ? Text(
+                                      name.isNotEmpty
+                                          ? name[0].toUpperCase()
+                                          : '?',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : null,
                             ),
 
                             Positioned(
