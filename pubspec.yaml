@@ -46,8 +46,9 @@ dependencies:
   video_player: ^2.14.1
   record: ^7.2.0
   path_provider: ^2.1.6
-  permission_handler: ^13.0.2
-
+  audioplayers: ^6.8.1
+  just_audio: ^0.10.6
+  audio_waveforms: ^2.0.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
