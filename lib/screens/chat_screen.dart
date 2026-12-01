@@ -919,27 +919,152 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void showDeleteConfirmation(String messageId) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Delete message?'),
+
+          content: const Text('Choose how you want to delete this message.'),
+
+          actions: [
+            // CANCEL
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Cancel'),
+            ),
+
+            // DELETE FOR ME
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                deleteMessageForMe(messageId);
+              },
+              child: const Text('Delete for me'),
+            ),
+
+            // DELETE FOR EVERYONE
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                deleteMessageForEveryone(messageId);
+              },
+              child: const Text(
+                'Delete for everyone',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> deleteMessageForMe(String messageId) async {
+    final userId = FirebaseAuth.instance.currentUser?.uid;
+
+    if (userId == null) return;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .collection('messages')
+          .doc(messageId)
+          .update({
+            'deletedFor': FieldValue.arrayUnion([userId]),
+          });
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Message deleted for you')));
+    } catch (e) {
+      debugPrint('DELETE MESSAGE ERROR: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+    }
+  }
+
+  Future<void> deleteMessageForEveryone(String messageId) async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .collection('messages')
+          .doc(messageId)
+          .update({
+            'isDeleted': true,
+            'deletedAt': FieldValue.serverTimestamp(),
+            'text': '',
+            'imageUrl': FieldValue.delete(),
+            'videoUrl': FieldValue.delete(),
+            'audioUrl': FieldValue.delete(),
+            'duration': FieldValue.delete(),
+          });
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Message deleted for everyone')),
+      );
+    } catch (e) {
+      debugPrint('DELETE FOR EVERYONE ERROR: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+    }
+  }
+
   void showMessageOptions({
     required String messageId,
     required String currentText,
+    required bool canEdit,
   }) {
     showModalBottomSheet(
       context: context,
       builder: (bottomSheetContext) {
         return SafeArea(
-          child: ListTile(
-            leading: const Icon(Icons.edit, color: Colors.blue),
-            title: const Text('Edit message'),
-            onTap: () {
-              Navigator.pop(bottomSheetContext);
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // EDIT MESSAGE
+              if (canEdit)
+                ListTile(
+                  leading: const Icon(Icons.edit, color: Colors.blue),
+                  title: const Text('Edit message'),
+                  onTap: () {
+                    Navigator.pop(bottomSheetContext);
 
-              setState(() {
-                editingMessageId = messageId;
-                messageController.text = currentText;
-              });
+                    setState(() {
+                      editingMessageId = messageId;
+                      messageController.text = currentText;
+                    });
 
-              messageFocusNode.requestFocus();
-            },
+                    messageFocusNode.requestFocus();
+                  },
+                ),
+
+              // DELETE MESSAGE
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Delete message'),
+                onTap: () {
+                  Navigator.pop(bottomSheetContext);
+
+                  showDeleteConfirmation(messageId);
+                },
+              ),
+            ],
           ),
         );
       },
@@ -1104,31 +1229,44 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Text("Say hello! Start your conversation."),
                   );
                 }
+                final visibleMessages = messages.where((message) {
+                  final data = message.data() as Map<String, dynamic>;
+
+                  final deletedFor = List<String>.from(
+                    data['deletedFor'] ?? [],
+                  );
+
+                  return !deletedFor.contains(currentUserId);
+                }).toList();
 
                 return ListView.builder(
                   reverse: true,
-                  itemCount: messages.length,
-
+                  itemCount: visibleMessages.length,
                   itemBuilder: (context, index) {
                     // Current message ka complete document
                     final message = messages[index];
 
                     // Message ka data
-                    final data = message.data() as Map<String, dynamic>;
+                    final data =
+                        visibleMessages[index].data() as Map<String, dynamic>;
 
-                    // Firestore document ki unique ID
-                    final messageId = message.id;
+                    final messageId = visibleMessages[index].id;
 
                     final isMe = data['senderId'] == currentUserId;
 
                     return GestureDetector(
-                      onLongPress:
-                          isMe &&
-                              (data['type'] == null || data['type'] == 'text')
+                      behavior: HitTestBehavior.opaque,
+
+                      onLongPress: isMe && data['isDeleted'] != true
                           ? () {
+                              debugPrint('LONG PRESS MESSAGE: $messageId');
+
                               showMessageOptions(
                                 messageId: messageId,
                                 currentText: data['text'] ?? '',
+                                canEdit:
+                                    data['type'] == null ||
+                                    data['type'] == 'text',
                               );
                             }
                           : null,
@@ -1151,7 +1289,11 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
 
                           decoration: BoxDecoration(
-                            color: isMe ? Colors.blue : Colors.grey.shade300,
+                            color: data['isDeleted'] == true
+                                ? Colors.grey.shade200
+                                : isMe
+                                ? Colors.blue
+                                : Colors.grey.shade300,
                             borderRadius: BorderRadius.circular(15),
                           ),
 
@@ -1159,8 +1301,21 @@ class _ChatScreenState extends State<ChatScreen> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              // DELETED MESSAGE
+                              if (data['isDeleted'] == true)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    'This message was deleted',
+                                    style: const TextStyle(
+                                      color: Colors.black54,
+                                      fontSize: 13,
+                                      fontStyle: FontStyle.italic,
+                                    ),
+                                  ),
+                                )
                               // IMAGE MESSAGE
-                              if (data['type'] == 'image') ...[
+                              else if (data['type'] == 'image') ...[
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
                                   child: Image.network(
@@ -1230,7 +1385,6 @@ class _ChatScreenState extends State<ChatScreen> {
                                   isMe: isMe,
                                 ),
                               ]
-                              // NORMAL TEXT MESSAGE
                               // NORMAL TEXT MESSAGE
                               else
                                 Align(
