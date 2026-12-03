@@ -1,19 +1,21 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:convert';
 
 import 'package:audio_waveforms/audio_waveforms.dart';
 
 import 'package:just_audio/just_audio.dart' as just_audio;
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
-import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:image_picker/image_picker.dart';
+
+import '../image_preview_screen/image_preview_screen.dart';
+import '../video_preview_screen/video_preview_screen.dart';
+import '../../services/chat_service/chat_service.dart';
+import '../../services/media_upload_service/media_upload_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String otherUserId;
@@ -75,12 +77,11 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<QuerySnapshot>? readSubscription;
   final RecorderController recorderController = RecorderController();
 
-  // Currently editing message ID
+  // ID of the text message currently being edited.
   String? editingMessageId;
 
-  // Focus control for message input
+  // Restore focus after the user chooses Edit from a message's action menu.
   final FocusNode messageFocusNode = FocusNode();
-  // Currently editing message ID
 
   StreamSubscription<Duration>? recordingDurationSubscription;
 
@@ -100,6 +101,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final ImagePicker picker = ImagePicker();
 
   bool isUploadingImage = false;
+
   String formatRecordingDuration(Duration duration) {
     final minutes = duration.inMinutes.toString().padLeft(2, '0');
 
@@ -108,6 +110,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return '$minutes:$seconds';
   }
 
+  // Save recordings locally first so they can be previewed before sending.
   Future<void> startVoiceRecording() async {
     try {
       final hasPermission = await recorderController.checkPermission();
@@ -222,84 +225,30 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  final FirebaseDatabase database = FirebaseDatabase.instanceFor(
-    app: Firebase.app(),
-    databaseURL: 'https://my-chat-app-b3ff3-default-rtdb.firebaseio.com/',
-  );
-
-  DatabaseReference get myTypingRef {
-    final currentUserId = FirebaseAuth.instance.currentUser!.uid;
-    return database.ref('typing/$chatId/$currentUserId');
-  }
-
-  DatabaseReference get otherTypingRef {
-    return database.ref('typing/$chatId/${widget.otherUserId}');
-  }
-
   String get chatId {
     final currentUserId = FirebaseAuth.instance.currentUser!.uid;
-
-    final ids = [currentUserId, widget.otherUserId];
-
-    ids.sort();
-
-    return ids.join('_');
+    return ChatService.instance.getChatId(currentUserId, widget.otherUserId);
   }
 
   Future<String?> getOtherUserProfileImage() async {
-    try {
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.otherUserId)
-          .get();
-
-      final data = userDoc.data();
-
-      return data?['profileImage']?.toString();
-    } catch (e) {
-      debugPrint('Profile image error: $e');
-      return null;
-    }
+    return ChatService.instance.getOtherUserProfileImage(widget.otherUserId);
   }
 
   Future<void> markMessagesAsRead() async {
-    try {
-      final currentUserId = FirebaseAuth.instance.currentUser!.uid;
-
-      final messagesRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages');
-
-      final unreadMessages = await messagesRef
-          .where('receiverId', isEqualTo: currentUserId)
-          .where('isRead', isEqualTo: false)
-          .get();
-
-      final batch = FirebaseFirestore.instance.batch();
-
-      for (final doc in unreadMessages.docs) {
-        batch.update(doc.reference, {
-          'isRead': true,
-          'readAt': FieldValue.serverTimestamp(),
-        });
-      }
-
-      if (unreadMessages.docs.isNotEmpty) {
-        await batch.commit();
-        print('Messages marked as READ!');
-      }
-    } catch (e) {
-      print('READ RECEIPT ERROR: $e');
-    }
+    final currentUserId = FirebaseAuth.instance.currentUser!.uid;
+    await ChatService.instance.markMessagesAsRead(
+      chatId: chatId,
+      currentUserId: currentUserId,
+    );
   }
 
   Future<void> updateTypingStatus(bool isTyping) async {
-    try {
-      await myTypingRef.set(isTyping);
-    } catch (e) {
-      print('TYPING STATUS ERROR: $e');
-    }
+    final currentUserId = FirebaseAuth.instance.currentUser!.uid;
+    await ChatService.instance.updateTypingStatus(
+      chatId: chatId,
+      userId: currentUserId,
+      isTyping: isTyping,
+    );
   }
 
   void handleTyping(String value) {
@@ -312,81 +261,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
     updateTypingStatus(true);
 
-    // Agar 2 seconds tak typing na ho,
-    // to status automatically false ho jayega.
+    // Clear the typing indicator after a short pause in input.
     typingTimer = Timer(const Duration(seconds: 2), () {
       updateTypingStatus(false);
     });
   }
 
-  Future<String?> uploadVideoToCloudinary(File videoFile) async {
-    try {
-      final url = Uri.parse(
-        'https://api.cloudinary.com/v1_1/gogydhsb/video/upload',
-      );
-
-      final request = http.MultipartRequest('POST', url);
-      request.fields['upload_preset'] = 'chat_app_profile';
-      request.files.add(
-        await http.MultipartFile.fromPath('file', videoFile.path),
-      );
-
-      final response = await request.send();
-      final responseData = await response.stream.bytesToString();
-
-      if (response.statusCode == 200) {
-        final decodedData = jsonDecode(responseData);
-        final videoUrl = decodedData['secure_url'];
-
-        debugPrint('VIDEO UPLOADED: $videoUrl');
-        return videoUrl;
-      } else {
-        debugPrint('CLOUDINARY VIDEO ERROR: $responseData');
-        return null;
-      }
-    } catch (e) {
-      debugPrint('VIDEO UPLOAD ERROR: $e');
-      return null;
-    }
-  }
-
-  Future<String?> uploadVoiceToCloudinary(File audioFile) async {
-    try {
-      final url = Uri.parse(
-        'https://api.cloudinary.com/v1_1/gogydhsb/video/upload',
-      );
-
-      final request = http.MultipartRequest('POST', url);
-
-      request.fields['upload_preset'] = 'chat_app_profile';
-
-      request.files.add(
-        await http.MultipartFile.fromPath('file', audioFile.path),
-      );
-
-      final response = await request.send();
-      final responseData = await response.stream.bytesToString();
-
-      if (response.statusCode == 200) {
-        final decodedData = jsonDecode(responseData);
-        final audioUrl = decodedData['secure_url'];
-
-        debugPrint('VOICE UPLOADED: $audioUrl');
-
-        return audioUrl;
-      } else {
-        debugPrint('CLOUDINARY VOICE ERROR: $responseData');
-        return null;
-      }
-    } catch (e) {
-      debugPrint('VOICE UPLOAD ERROR: $e');
-      return null;
-    }
-  }
-
+  // Let the user preview and caption a clip before uploading it to the chat.
   Future<void> pickVideo() async {
     try {
-      // 1. Gallery se video select karein
       final XFile? pickedVideo = await picker.pickVideo(
         source: ImageSource.gallery,
       );
@@ -395,7 +278,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       final File videoFile = File(pickedVideo.path);
 
-      // 2. Video preview screen open karein
+      if (!mounted) return;
       final String? caption = await Navigator.push<String>(
         context,
         MaterialPageRoute(
@@ -403,51 +286,36 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
 
-      // User ne cancel kar diya
       if (caption == null) return;
 
       setState(() {
         isUploadingImage = true;
       });
 
-      // 3. Cloudinary par video upload karein
-      final String? videoUrl = await uploadVideoToCloudinary(videoFile);
+      final String? videoUrl = await MediaUploadService.instance.uploadVideo(
+        videoFile,
+      );
 
       if (videoUrl == null) {
         throw Exception('Video upload failed');
       }
 
-      // 4. Chat ID
-      final List<String> chatUsers = [
-        FirebaseAuth.instance.currentUser!.uid,
+      final currentUserId = FirebaseAuth.instance.currentUser!.uid;
+      final videoChatId = ChatService.instance.getChatId(
+        currentUserId,
         widget.otherUserId,
-      ];
-
-      chatUsers.sort();
-
-      final String chatId = chatUsers.join('_');
-      // 5. Chat document update karein
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId);
-
-      await chatRef.set({
-        'participants': chatUsers,
-        'lastMessage': caption.isNotEmpty ? '🎥 $caption' : '🎥 Video',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-
-      // 6. Video message Firestore mein save karein
-      await chatRef.collection('messages').add({
-        'senderId': FirebaseAuth.instance.currentUser!.uid,
-        'receiverId': widget.otherUserId,
-        'type': 'video',
-        'videoUrl': videoUrl,
-        'text': caption,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-      });
+      );
+      final chatUsers = [currentUserId, widget.otherUserId]..sort();
+      await ChatService.instance.sendMessage(
+        chatId: videoChatId,
+        senderId: currentUserId,
+        receiverId: widget.otherUserId,
+        participants: chatUsers,
+        type: 'video',
+        mediaUrl: videoUrl,
+        text: caption,
+        lastMessage: caption.isNotEmpty ? '🎥 $caption' : '🎥 Video',
+      );
 
       if (!mounted) return;
 
@@ -470,21 +338,19 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Let the user add a caption before uploading a gallery image.
   Future<void> pickImage() async {
     try {
-      // Step 1: Open the phone gallery.
       final XFile? selectedImage = await picker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 80,
       );
 
-      // User cancelled the gallery.
       if (selectedImage == null) return;
 
-      // Create image file.
       final imageFile = File(selectedImage.path);
 
-      // Open image preview screen.
+      if (!mounted) return;
       final caption = await Navigator.push<String>(
         context,
         MaterialPageRoute(
@@ -492,7 +358,6 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
 
-      // User cancelled preview.
       if (caption == null) return;
 
       if (!mounted) return;
@@ -501,8 +366,7 @@ class _ChatScreenState extends State<ChatScreen> {
         isUploadingImage = true;
       });
 
-      // Step 2: Upload the selected image to Cloudinary.
-      final imageUrl = await uploadImageToCloudinary(imageFile);
+      final imageUrl = await MediaUploadService.instance.uploadImage(imageFile);
 
       if (imageUrl == null) {
         if (!mounted) return;
@@ -517,28 +381,15 @@ class _ChatScreenState extends State<ChatScreen> {
         throw Exception('No user is currently signed in.');
       }
 
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId);
-
-      // Step 3: Create/update the chat document BEFORE adding its message.
-      await chatRef.set({
-        'participants': [currentUser.uid, widget.otherUserId],
-        'lastMessage': caption.isNotEmpty ? '📷 $caption' : '📷 Photo',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-
-      // Step 4: Save the image message exactly ONCE.
-      await chatRef.collection('messages').add({
-        'senderId': currentUser.uid,
-        'receiverId': widget.otherUserId,
-        'type': 'image',
-        'imageUrl': imageUrl,
-        'text': caption,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-      });
+      await ChatService.instance.sendMessage(
+        chatId: chatId,
+        senderId: currentUser.uid,
+        receiverId: widget.otherUserId,
+        type: 'image',
+        mediaUrl: imageUrl,
+        text: caption,
+        lastMessage: caption.isNotEmpty ? '📷 $caption' : '📷 Photo',
+      );
 
       debugPrint('IMAGE MESSAGE SENT SUCCESSFULLY');
 
@@ -564,23 +415,20 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Reuse the image preview flow for photos captured with the camera.
   Future<void> takePhoto() async {
     try {
-      // Step 1: Open phone camera.
       final XFile? capturedImage = await picker.pickImage(
         source: ImageSource.camera,
         imageQuality: 80,
       );
 
-      // User cancelled camera.
       if (capturedImage == null) return;
 
       if (!mounted) return;
 
-      // Step 2: Convert image into File.
       final imageFile = File(capturedImage.path);
 
-      // Step 3: Open existing image preview screen.
       final caption = await Navigator.push<String>(
         context,
         MaterialPageRoute(
@@ -588,7 +436,6 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
 
-      // User cancelled preview.
       if (caption == null) return;
 
       if (!mounted) return;
@@ -597,8 +444,7 @@ class _ChatScreenState extends State<ChatScreen> {
         isUploadingImage = true;
       });
 
-      // Step 4: Upload image to Cloudinary.
-      final imageUrl = await uploadImageToCloudinary(imageFile);
+      final imageUrl = await MediaUploadService.instance.uploadImage(imageFile);
 
       if (imageUrl == null) {
         throw Exception('Image upload failed');
@@ -610,28 +456,15 @@ class _ChatScreenState extends State<ChatScreen> {
         throw Exception('User not logged in');
       }
 
-      // Step 5: Save chat information.
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId);
-
-      await chatRef.set({
-        'participants': [currentUser.uid, widget.otherUserId],
-        'lastMessage': caption.isNotEmpty ? '📷 $caption' : '📷 Photo',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-
-      // Step 6: Save image message.
-      await chatRef.collection('messages').add({
-        'senderId': currentUser.uid,
-        'receiverId': widget.otherUserId,
-        'type': 'image',
-        'imageUrl': imageUrl,
-        'text': caption,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-      });
+      await ChatService.instance.sendMessage(
+        chatId: chatId,
+        senderId: currentUser.uid,
+        receiverId: widget.otherUserId,
+        type: 'image',
+        mediaUrl: imageUrl,
+        text: caption,
+        lastMessage: caption.isNotEmpty ? '📷 $caption' : '📷 Photo',
+      );
 
       debugPrint('CAMERA IMAGE SENT SUCCESSFULLY');
 
@@ -656,48 +489,14 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<String?> uploadImageToCloudinary(File imageFile) async {
-    try {
-      final url = Uri.parse(
-        'https://api.cloudinary.com/v1_1/gogydhsb/image/upload',
-      );
-
-      final request = http.MultipartRequest('POST', url);
-
-      request.fields['upload_preset'] = 'chat_app_profile';
-
-      request.files.add(
-        await http.MultipartFile.fromPath('file', imageFile.path),
-      );
-
-      final response = await request.send();
-
-      final responseData = await response.stream.bytesToString();
-
-      if (response.statusCode == 200) {
-        final decodedData = jsonDecode(responseData);
-
-        final imageUrl = decodedData['secure_url'];
-
-        debugPrint('CHAT IMAGE UPLOADED: $imageUrl');
-
-        return imageUrl;
-      } else {
-        debugPrint('CLOUDINARY ERROR: $responseData');
-        return null;
-      }
-    } catch (e) {
-      debugPrint('IMAGE UPLOAD ERROR: $e');
-      return null;
-    }
-  }
-
+  // Upload the recording and save its duration with the voice message.
   Future<void> sendVoiceMessage() async {
     if (recordedAudioPath == null || isSendingVoice) return;
 
     final audioFile = File(recordedAudioPath!);
 
     if (!await audioFile.exists()) {
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Recording file not found')));
@@ -715,38 +514,23 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      // Step 1: Upload audio to Cloudinary.
-      final audioUrl = await uploadVoiceToCloudinary(audioFile);
+      final audioUrl = await MediaUploadService.instance.uploadVoice(audioFile);
 
       if (audioUrl == null) {
         throw Exception('Voice upload failed');
       }
 
-      // Step 2: Get chat reference.
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId);
+      await ChatService.instance.sendMessage(
+        chatId: chatId,
+        senderId: currentUser.uid,
+        receiverId: widget.otherUserId,
+        type: 'voice',
+        mediaUrl: audioUrl,
+        duration: voiceDuration,
+        lastMessage: '🎤 Voice message',
+      );
 
-      // Step 3: Update chat information.
-      await chatRef.set({
-        'participants': [currentUser.uid, widget.otherUserId],
-        'lastMessage': '🎤 Voice message',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-
-      // Step 4: Save voice message in Firestore.
-      await chatRef.collection('messages').add({
-        'senderId': currentUser.uid,
-        'receiverId': widget.otherUserId,
-        'type': 'voice',
-        'audioUrl': audioUrl,
-        'duration': voiceDuration,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-      });
-
-      // Step 5: Clear local preview.
+      // Clear the local draft only after the upload and message save succeed.
       await audioPlayer.stop();
 
       if (!mounted) return;
@@ -778,6 +562,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Discard the local voice draft and reset its playback controls.
   Future<void> deleteRecordedVoice() async {
     try {
       await audioPlayer.stop();
@@ -804,6 +589,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Save edits to the selected text message and reset the composer.
   Future<void> updateMessage() async {
     final editedText = messageController.text.trim();
 
@@ -816,16 +602,11 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      await FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages')
-          .doc(editingMessageId)
-          .update({
-            'text': editedText,
-            'isEdited': true,
-            'editedAt': FieldValue.serverTimestamp(),
-          });
+      await ChatService.instance.updateMessage(
+        chatId: chatId,
+        messageId: editingMessageId!,
+        text: editedText,
+      );
 
       messageController.clear();
 
@@ -861,6 +642,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // The composer sends a new message or saves an edit, depending on its state.
   Future<void> sendMessage() async {
     if (editingMessageId != null) {
       await updateMessage();
@@ -877,26 +659,13 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final currentUser = FirebaseAuth.instance.currentUser!;
 
-      final chatRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId);
-
-      // Create or update chat information
-      await chatRef.set({
-        'participants': [currentUser.uid, widget.otherUserId],
-        'lastMessage': message,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-
-      // Save message
-      await chatRef.collection('messages').add({
-        'senderId': currentUser.uid,
-        'receiverId': widget.otherUserId,
-        'text': message,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-      });
+      await ChatService.instance.sendMessage(
+        chatId: chatId,
+        senderId: currentUser.uid,
+        receiverId: widget.otherUserId,
+        text: message,
+        lastMessage: message,
+      );
 
       messageController.clear();
 
@@ -929,7 +698,6 @@ class _ChatScreenState extends State<ChatScreen> {
           content: const Text('Choose how you want to delete this message.'),
 
           actions: [
-            // CANCEL
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogContext);
@@ -937,7 +705,6 @@ class _ChatScreenState extends State<ChatScreen> {
               child: const Text('Cancel'),
             ),
 
-            // DELETE FOR ME
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogContext);
@@ -946,7 +713,6 @@ class _ChatScreenState extends State<ChatScreen> {
               child: const Text('Delete for me'),
             ),
 
-            // DELETE FOR EVERYONE
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogContext);
@@ -963,20 +729,18 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  // Hide this message only for the signed-in user.
   Future<void> deleteMessageForMe(String messageId) async {
     final userId = FirebaseAuth.instance.currentUser?.uid;
 
     if (userId == null) return;
 
     try {
-      await FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages')
-          .doc(messageId)
-          .update({
-            'deletedFor': FieldValue.arrayUnion([userId]),
-          });
+      await ChatService.instance.deleteMessageForUser(
+        chatId: chatId,
+        messageId: messageId,
+        userId: userId,
+      );
 
       if (!mounted) return;
 
@@ -993,22 +757,13 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // Keep the message bubble as a tombstone while removing its original content.
   Future<void> deleteMessageForEveryone(String messageId) async {
     try {
-      await FirebaseFirestore.instance
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages')
-          .doc(messageId)
-          .update({
-            'isDeleted': true,
-            'deletedAt': FieldValue.serverTimestamp(),
-            'text': '',
-            'imageUrl': FieldValue.delete(),
-            'videoUrl': FieldValue.delete(),
-            'audioUrl': FieldValue.delete(),
-            'duration': FieldValue.delete(),
-          });
+      await ChatService.instance.deleteMessageForEveryone(
+        chatId: chatId,
+        messageId: messageId,
+      );
 
       if (!mounted) return;
 
@@ -1037,7 +792,6 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // EDIT MESSAGE
               if (canEdit)
                 ListTile(
                   leading: const Icon(Icons.edit, color: Colors.blue),
@@ -1054,7 +808,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                 ),
 
-              // DELETE MESSAGE
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: Colors.red),
                 title: const Text('Delete message'),
@@ -1075,7 +828,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
 
-    // Voice playback complete hone par preview button reset hoga.
+    // Reset the recording controls when voice playback reaches the end.
     audioCompleteSubscription = audioPlayer.playerStateStream.listen((state) {
       if (state.processingState == just_audio.ProcessingState.completed) {
         if (!mounted) return;
@@ -1086,24 +839,21 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     });
 
-    // Read receipts listener
-    final messagesRef = FirebaseFirestore.instance
-        .collection('chats')
-        .doc(chatId)
-        .collection('messages');
-
-    readSubscription = messagesRef.snapshots().listen((snapshot) {
+    // Mark incoming messages as read whenever the conversation changes.
+    readSubscription = ChatService.instance.watchMessages(chatId).listen((
+      snapshot,
+    ) {
       markMessagesAsRead();
     });
   }
 
   @override
   void dispose() {
-    // Cancel any pending typing timer when leaving the chat screen.
+    // Cancel timers and subscriptions so this screen leaves no active listeners.
     typingTimer?.cancel();
     recordingDurationSubscription?.cancel();
     recorderController.dispose();
-    // Stop the typing indicator so it does not remain active for the other user.
+    // Clear the typing indicator before closing the conversation.
     unawaited(updateTypingStatus(false));
 
     readSubscription?.cancel();
@@ -1119,11 +869,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final currentUserId = FirebaseAuth.instance.currentUser!.uid;
 
-    final messagesRef = FirebaseFirestore.instance
-        .collection('chats')
-        .doc(chatId)
-        .collection('messages')
-        .orderBy('createdAt', descending: true);
+    // The list is reversed, so fetch newest messages first.
+    final messagesStream = ChatService.instance.watchMessages(
+      chatId,
+      orderByCreatedAt: true,
+      descending: true,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -1131,7 +882,7 @@ class _ChatScreenState extends State<ChatScreen> {
         foregroundColor: Colors.white,
 
         title: StreamBuilder<DatabaseEvent>(
-          stream: database.ref('status/${widget.otherUserId}').onValue,
+          stream: ChatService.instance.watchUserStatus(widget.otherUserId),
 
           builder: (context, snapshot) {
             final data = snapshot.data?.snapshot.value;
@@ -1208,10 +959,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
       body: Column(
         children: [
-          // Messages list
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: messagesRef.snapshots(),
+              stream: messagesStream,
 
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -1243,10 +993,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   reverse: true,
                   itemCount: visibleMessages.length,
                   itemBuilder: (context, index) {
-                    // Current message ka complete document
-                    final message = messages[index];
-
-                    // Message ka data
                     final data =
                         visibleMessages[index].data() as Map<String, dynamic>;
 
@@ -1301,7 +1047,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              // DELETED MESSAGE
+                              // Keep a clear placeholder instead of deleted content.
                               if (data['isDeleted'] == true)
                                 Align(
                                   alignment: Alignment.centerLeft,
@@ -1314,7 +1060,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ),
                                   ),
                                 )
-                              // IMAGE MESSAGE
+                              // Show an image and its optional caption.
                               else if (data['type'] == 'image') ...[
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
@@ -1352,7 +1098,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ),
                                 ],
                               ]
-                              // VIDEO MESSAGE
+                              // Show a playable video and its optional caption.
                               else if (data['type'] == 'video') ...[
                                 VideoMessagePlayer(
                                   videoUrl: data['videoUrl'] ?? '',
@@ -1376,7 +1122,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ),
                                 ],
                               ]
-                              // VOICE MESSAGE
+                              // Voice messages have their own playback controls.
                               else if (data['type'] == 'voice') ...[
                                 VoiceMessageBubble(
                                   audioUrl: data['audioUrl'] ?? '',
@@ -1385,7 +1131,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   isMe: isMe,
                                 ),
                               ]
-                              // NORMAL TEXT MESSAGE
+                              // Text messages can also show an edited indicator.
                               else
                                 Align(
                                   alignment: Alignment.centerLeft,
@@ -1425,7 +1171,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                               const SizedBox(height: 5),
 
-                              // MESSAGE TIME AND READ RECEIPTS
+                              // Show when the message was sent and whether it was read.
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -1473,7 +1219,6 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               child: Row(
                 children: [
-                  // Play / Pause button
                   IconButton(
                     onPressed: isSendingVoice ? null : playRecordedVoice,
                     icon: Icon(
@@ -1483,7 +1228,6 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
 
-                  // Recording information
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1506,13 +1250,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
 
-                  // Delete button
                   IconButton(
                     onPressed: isSendingVoice ? null : deleteRecordedVoice,
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
                   ),
 
-                  // Send button / Upload indicator
                   IconButton(
                     onPressed: isSendingVoice ? null : sendVoiceMessage,
                     icon: isSendingVoice
@@ -1531,13 +1273,11 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.all(10),
             child: Row(
               children: [
-                // Gallery image button
                 IconButton(
                   onPressed: isUploadingImage ? null : pickImage,
                   icon: const Icon(Icons.image, color: Colors.blue, size: 28),
                 ),
 
-                // Camera button
                 IconButton(
                   onPressed: isUploadingImage ? null : takePhoto,
                   icon: const Icon(
@@ -1547,7 +1287,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
 
-                // Video button
                 IconButton(
                   onPressed: isUploadingImage ? null : pickVideo,
                   icon: const Icon(
@@ -1557,8 +1296,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
 
-                // Message input field
-                // Message input OR live voice recording UI
                 Expanded(
                   child: isRecordingVoice
                       ? Row(
@@ -1601,7 +1338,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
                 const SizedBox(width: 4),
 
-                // Voice recording button
                 IconButton(
                   onPressed: isRecordingVoice
                       ? stopVoiceRecording
@@ -1612,7 +1348,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
 
-                // Send text button
                 IconButton(
                   onPressed: isSending ? null : sendMessage,
                   icon: Icon(
@@ -1629,255 +1364,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
-class ImagePreviewScreen extends StatefulWidget {
-  final File imageFile;
-
-  const ImagePreviewScreen({super.key, required this.imageFile});
-
-  @override
-  State<ImagePreviewScreen> createState() => _ImagePreviewScreenState();
-}
-
-class _ImagePreviewScreenState extends State<ImagePreviewScreen> {
-  // Controller for caption input.
-  final TextEditingController captionController = TextEditingController();
-
-  @override
-  void dispose() {
-    captionController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('Preview Image'),
-      ),
-
-      body: Column(
-        children: [
-          // Selected image preview.
-          Expanded(
-            child: Center(
-              child: InteractiveViewer(
-                child: Image.file(widget.imageFile, fit: BoxFit.contain),
-              ),
-            ),
-          ),
-
-          // Caption input and send button.
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-
-              child: Row(
-                children: [
-                  // Caption field.
-                  Expanded(
-                    child: TextField(
-                      controller: captionController,
-                      style: const TextStyle(color: Colors.white),
-                      minLines: 1,
-                      maxLines: 4,
-
-                      decoration: InputDecoration(
-                        hintText: 'Add a caption...',
-                        hintStyle: const TextStyle(color: Colors.white70),
-                        filled: true,
-                        fillColor: Colors.white24,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(25),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(width: 10),
-
-                  // Send button.
-                  FloatingActionButton(
-                    backgroundColor: Colors.blue,
-                    onPressed: () {
-                      Navigator.pop(context, captionController.text.trim());
-                    },
-                    child: const Icon(Icons.send, color: Colors.white),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Cancel button.
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: TextButton.icon(
-              onPressed: () {
-                Navigator.pop(context, null);
-              },
-              icon: const Icon(Icons.close, color: Colors.white),
-              label: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.white),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class VideoPreviewScreen extends StatefulWidget {
-  final File videoFile;
-
-  const VideoPreviewScreen({super.key, required this.videoFile});
-
-  @override
-  State<VideoPreviewScreen> createState() => _VideoPreviewScreenState();
-}
-
-class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
-  late VideoPlayerController videoController;
-
-  final TextEditingController captionController = TextEditingController();
-
-  bool isInitialized = false;
-
-  @override
-  void initState() {
-    super.initState();
-
-    initializeVideo();
-  }
-
-  Future<void> initializeVideo() async {
-    videoController = VideoPlayerController.file(widget.videoFile);
-
-    try {
-      await videoController.initialize();
-
-      if (!mounted) return;
-
-      setState(() {
-        isInitialized = true;
-      });
-    } catch (e) {
-      debugPrint('VIDEO INITIALIZATION ERROR: $e');
-    }
-  }
-
-  @override
-  void dispose() {
-    captionController.dispose();
-
-    if (isInitialized) {
-      videoController.dispose();
-    }
-
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('Video Preview'),
-      ),
-
-      body: Column(
-        children: [
-          Expanded(
-            child: Center(
-              child: isInitialized
-                  ? AspectRatio(
-                      aspectRatio: videoController.value.aspectRatio,
-                      child: VideoPlayer(videoController),
-                    )
-                  : const CircularProgressIndicator(color: Colors.white),
-            ),
-          ),
-
-          if (isInitialized)
-            IconButton(
-              onPressed: () {
-                setState(() {
-                  if (videoController.value.isPlaying) {
-                    videoController.pause();
-                  } else {
-                    videoController.play();
-                  }
-                });
-              },
-              icon: Icon(
-                videoController.value.isPlaying
-                    ? Icons.pause_circle
-                    : Icons.play_circle,
-                color: Colors.white,
-                size: 50,
-              ),
-            ),
-
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: captionController,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
-                        hintText: 'Add a caption...',
-                        hintStyle: TextStyle(color: Colors.white70),
-                      ),
-                    ),
-                  ),
-
-                  IconButton(
-                    onPressed: () {
-                      Navigator.pop(context, null);
-                    },
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-
-                  IconButton(
-                    onPressed: isInitialized
-                        ? () {
-                            videoController.pause();
-
-                            Navigator.pop(
-                              context,
-                              captionController.text.trim(),
-                            );
-                          }
-                        : null,
-                    icon: const Icon(Icons.send, color: Colors.blue),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
+// Plays remote video messages and displays loading or error feedback.
 class VideoMessagePlayer extends StatefulWidget {
   final String videoUrl;
 
@@ -1994,6 +1481,7 @@ String formatVoiceTime(Duration duration) {
   return '$minutes:$seconds';
 }
 
+// Streams playback progress so the voice message can be paused and scrubbed.
 class VoiceMessageBubble extends StatefulWidget {
   final String audioUrl;
   final int durationMs;
@@ -2192,6 +1680,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
   }
 }
 
+// Colors waveform bars differently as playback moves through the recording.
 class VoiceWaveformPainter extends CustomPainter {
   final double progress;
   final Color playedColor;

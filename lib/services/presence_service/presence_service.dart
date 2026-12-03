@@ -16,7 +16,7 @@ class PresenceService {
     databaseURL: 'https://my-chat-app-b3ff3-default-rtdb.firebaseio.com/',
   );
 
-  // User ko online karna
+  // Track connection changes so the user's status stays accurate after reconnects.
   Future<void> startPresence() async {
     final user = FirebaseAuth.instance.currentUser;
 
@@ -33,13 +33,13 @@ class PresenceService {
       if (!connected) return;
 
       try {
-        // Internet disconnect hone par automatically offline
+        // Let Realtime Database mark the user offline if the connection drops.
         await statusRef.onDisconnect().set({
           'state': 'offline',
           'last_changed': ServerValue.timestamp,
         });
 
-        // User online hai
+        // Mark the user online once the server confirms the connection.
         await statusRef.set({
           'state': 'online',
           'last_changed': ServerValue.timestamp,
@@ -50,7 +50,7 @@ class PresenceService {
     });
   }
 
-  // Logout ke waqt user ko offline karna
+  // Clear the online status before the user signs out.
   Future<void> stopPresence() async {
     final user = FirebaseAuth.instance.currentUser;
 

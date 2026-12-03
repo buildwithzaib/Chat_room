@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import 'contact_details_screen.dart';
+import '../contact_details_screen/contact_details_screen.dart';
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
@@ -35,15 +35,13 @@ class _ContactsScreenState extends State<ContactsScreen> {
   }
 
   String normalizePhone(String phone) {
-    // Sirf digits rakhein
+    // Normalize local and international Pakistani numbers for reliable matching.
     String digits = phone.replaceAll(RegExp(r'\D'), '');
 
-    // 0092 ko 92 mein convert karein
     if (digits.startsWith('00')) {
       digits = digits.substring(2);
     }
 
-    // Pakistani local number ko international format mein convert karein
     if (digits.startsWith('0')) {
       digits = '92${digits.substring(1)}';
     } else if (digits.length == 10 && !digits.startsWith('92')) {
@@ -56,7 +54,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   Future<void> loadContacts() async {
     print("🔥 LOAD CONTACTS FUNCTION STARTED");
     try {
-      // Step 1: Request permission
+      // Load phone contacts only after the user grants address-book access.
       final permission = await FlutterContacts.permissions.request(
         PermissionType.read,
       );
@@ -69,17 +67,14 @@ class _ContactsScreenState extends State<ContactsScreen> {
         return;
       }
 
-      // Step 2: Retrieve contacts
       final result = await FlutterContacts.getAll(
         properties: {ContactProperty.name, ContactProperty.phone},
       );
 
-      // Step 3: Keep contacts with phone numbers
       final filteredContacts = result
           .where((contact) => contact.phones.isNotEmpty)
           .toList();
 
-      // Sort contacts alphabetically (A to Z)
       filteredContacts.sort((a, b) {
         final nameA = (a.displayName ?? '').trim().toLowerCase();
         final nameB = (b.displayName ?? '').trim().toLowerCase();
@@ -87,23 +82,20 @@ class _ContactsScreenState extends State<ContactsScreen> {
         return nameA.compareTo(nameB);
       });
 
-      // Debug counts
       print("TOTAL FETCHED CONTACTS: ${result.length}");
       print("CONTACTS WITH PHONE NUMBERS: ${filteredContacts.length}");
 
-      // Print only first 10 contacts
       for (int i = 0; i < filteredContacts.length && i < 10; i++) {
         print("${i + 1}. ${filteredContacts[i].displayName}");
       }
       print("TOTAL PHONE CONTACTS: ${filteredContacts.length}");
-      // Fetch registered users from Firestore
+      // Match contact numbers against registered accounts to show their avatars.
       final usersSnapshot = await FirebaseFirestore.instance
           .collection('users')
           .get();
 
       print("Total Registered Users: ${usersSnapshot.docs.length}");
 
-      // Store registered phone numbers
       Map<String, String> userImages = {};
 
       for (var user in usersSnapshot.docs) {
@@ -121,22 +113,8 @@ class _ContactsScreenState extends State<ContactsScreen> {
         }
       }
 
-      // Step 4: Normalize phone numbers and print
       print("Total Contacts: ${filteredContacts.length}");
 
-      // for (var contact in filteredContacts) {
-      //   for (var phone in contact.phones) {
-      //     final originalNumber = phone.number;
-      //     final normalizedNumber = normalizePhone(originalNumber);
-
-      //     print('Name: ${contact.displayName}');
-      //     print('Original: $originalNumber');
-      //     print('Normalized: $normalizedNumber');
-      //     print('----------------------');
-      //   }
-      // }
-
-      // Step 5: Update UI
       if (!mounted) return;
 
       setState(() {
@@ -157,6 +135,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   }
 
   void searchContacts(String query) {
+    // Filter the already loaded contacts locally as the search text changes.
     final results = contacts.where((contact) {
       final name = (contact.displayName ?? '').toLowerCase();
 
@@ -180,7 +159,6 @@ class _ContactsScreenState extends State<ContactsScreen> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                // Search Field
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: TextField(
@@ -203,7 +181,6 @@ class _ContactsScreenState extends State<ContactsScreen> {
                   ),
                 ),
 
-                // Contacts List
                 Expanded(
                   child: filteredContacts.isEmpty
                       ? const Center(child: Text("No contacts found"))

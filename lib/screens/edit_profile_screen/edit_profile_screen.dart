@@ -38,6 +38,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     if (user == null) return;
 
+    // A name is required; phone and bio can remain empty.
     if (nameController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Name cannot be empty')));
@@ -96,7 +97,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
         child: Column(
           children: [
-            // Name Field
             TextField(
               controller: nameController,
               decoration: const InputDecoration(
@@ -108,7 +108,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
             const SizedBox(height: 20),
 
-            // Phone Field
             TextField(
               controller: phoneController,
               keyboardType: TextInputType.phone,
@@ -121,7 +120,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
             const SizedBox(height: 20),
 
-            // Bio Field
             TextField(
               controller: bioController,
               maxLines: 3,

@@ -3,7 +3,7 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import 'chat_screen.dart';
+import '../chat_screen/chat_screen.dart';
 
 class ContactDetailsScreen extends StatefulWidget {
   final Contact contact;
@@ -28,6 +28,7 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
 
   Future<void> loadContactProfile() async {
     try {
+      // Match the selected contact's normalized numbers with registered users.
       final contactNumbers = widget.contact.phones
           .map((phone) => normalizePhone(phone.number))
           .where((number) => number.isNotEmpty)
@@ -69,6 +70,7 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
   }
 
   String normalizePhone(String phone) {
+    // Use the same country-code normalization as the contacts list.
     String digits = phone.replaceAll(RegExp(r'\D'), '');
 
     if (digits.startsWith('00')) {
@@ -90,30 +92,26 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
     });
 
     try {
-      // Step 1: Current logged-in user ki ID
+      // Resolve this contact to a registered account before opening a chat.
       final currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
       if (currentUserId == null) {
         throw Exception('Please login first.');
       }
 
-      // Step 2: Selected contact ke phone numbers normalize karna
       final contactNumbers = widget.contact.phones
           .map((phone) => normalizePhone(phone.number))
           .where((number) => number.isNotEmpty)
           .toSet();
 
-      // Step 3: Firestore se registered users fetch karna
       final usersSnapshot = await FirebaseFirestore.instance
           .collection('users')
           .get();
 
-      // Step 4: Matching user find karna
       String? matchedUserId;
       String? matchedUserName;
 
       for (final user in usersSnapshot.docs) {
-        // Apne account ko skip karna
         if (user.id == currentUserId) continue;
 
         final data = user.data();
@@ -130,7 +128,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
         }
       }
 
-      // Step 5: Agar user registered nahi hai
       if (matchedUserId == null) {
         if (!mounted) return;
 
@@ -142,7 +139,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
         return;
       }
 
-      // Step 6: Registered user ki chat open karna
       if (!mounted) return;
 
       Navigator.push(
@@ -186,8 +182,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
           children: [
             const SizedBox(height: 30),
 
-            // Contact Avatar
-            // Contact Avatar
             CircleAvatar(
               radius: 55,
               backgroundColor: Colors.blue,
@@ -207,8 +201,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
 
             const SizedBox(height: 15),
 
-            // Contact Name
-            // Contact Name
             Text(
               registeredUserName ?? name,
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
@@ -216,7 +208,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
 
             const SizedBox(height: 25),
 
-            // Phone Numbers
             const Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -236,7 +227,6 @@ class _ContactDetailsScreenState extends State<ContactDetailsScreen> {
 
             const Spacer(),
 
-            // Message Button
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(

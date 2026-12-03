@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import 'edit_profile_screen.dart';
+import '../edit_profile_screen/edit_profile_screen.dart';
 
 import 'dart:convert';
 
@@ -25,19 +25,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   final ImagePicker picker = ImagePicker();
 
+  // Keep the chosen avatar local until the user confirms the upload.
   Future<void> pickImage() async {
-    // Open mobile gallery
     final XFile? image = await picker.pickImage(source: ImageSource.gallery);
 
-    // If user cancels
     if (image == null) return;
 
-    // Store selected image
     setState(() {
       selectedImage = File(image.path);
     });
   }
 
+  // Store the image remotely, then save its URL with the user's Firestore profile.
   Future<void> uploadProfilePicture() async {
     if (selectedImage == null) return;
 
@@ -49,26 +48,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
 
     try {
-      // 1. Cloudinary upload URL
       final uri = Uri.parse(
         'https://api.cloudinary.com/v1_1/gogydhsb/image/upload',
       );
 
-      // 2. Create multipart request
       final request = http.MultipartRequest('POST', uri);
 
-      // 3. Add upload preset
       request.fields['upload_preset'] = 'chat_app_profile';
 
-      // 4. Attach selected image
       request.files.add(
         await http.MultipartFile.fromPath('file', selectedImage!.path),
       );
 
-      // 5. Send image to Cloudinary
       final response = await request.send();
 
-      // 6. Read Cloudinary response
       final responseBody = await response.stream.bytesToString();
 
       if (response.statusCode != 200) {
@@ -77,10 +70,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       final data = jsonDecode(responseBody);
 
-      // 7. Get uploaded image URL
       final imageUrl = data['secure_url'];
 
-      // 8. Save URL in Firestore
+      // Save the hosted URL so the avatar stays available across sessions.
       await FirebaseFirestore.instance.collection('users').doc(user.uid).update(
         {'profileImage': imageUrl},
       );
@@ -106,7 +98,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Current logged-in user
     final currentUser = FirebaseAuth.instance.currentUser;
 
     return Scaffold(
@@ -115,28 +106,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: currentUser == null
           ? const Center(child: Text('Please login first'))
           : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              // Listen for profile edits so the screen refreshes without reopening.
               stream: FirebaseFirestore.instance
                   .collection('users')
                   .doc(currentUser.uid)
                   .snapshots(),
 
               builder: (context, snapshot) {
-                // Loading state
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                // Error state
                 if (snapshot.hasError) {
                   return const Center(child: Text('Something went wrong!'));
                 }
 
-                // Document check
                 if (!snapshot.hasData || !snapshot.data!.exists) {
                   return const Center(child: Text('Profile not found'));
                 }
 
-                // Get user data
                 final userData = snapshot.data!.data()!;
                 debugPrint('PROFILE IMAGE URL: ${userData['profileImage']}');
 
@@ -152,9 +140,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     children: [
                       const SizedBox(height: 30),
 
-                      // Profile Avatar
-                      // Profile Picture
                       GestureDetector(
+                        // Tapping the avatar opens the image picker.
                         onTap: pickImage,
                         child: Stack(
                           children: [
@@ -232,7 +219,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
 
                       const SizedBox(height: 20),
-                      // Name
                       Text(
                         name.toString(),
                         style: const TextStyle(
@@ -243,20 +229,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                       const SizedBox(height: 30),
 
-                      // Email
                       ListTile(
                         leading: const Icon(Icons.email),
                         title: const Text('Email'),
                         subtitle: Text(email.toString()),
                       ),
 
-                      // Phone
                       ListTile(
                         leading: const Icon(Icons.phone),
                         title: const Text('Phone Number'),
                         subtitle: Text(phone.toString()),
                       ),
-                      // Bio
                       ListTile(
                         leading: const Icon(Icons.info_outline),
                         title: const Text('Bio'),
